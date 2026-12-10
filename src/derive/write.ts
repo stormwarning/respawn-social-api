@@ -1,6 +1,7 @@
 import { inArray, sql as drizzleSql } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { titleMembers, titles, titleTerms } from '../db/schema.derived.js'
+import { logger } from '../logger.js'
 import type { DerivedTitle } from './index.js'
 
 /**
@@ -22,6 +23,7 @@ export async function writeTitles(derived: DerivedTitle[]): Promise<void> {
 
 	await db.transaction(async (tx) => {
 		for (const chunk of chunks(derived, TITLE_CHUNK)) {
+			await releaseClaimedSlugs(tx, chunk)
 			await tx
 				.insert(titles)
 				.values(
@@ -116,6 +118,39 @@ export async function writeTitles(derived: DerivedTitle[]): Promise<void> {
 			await tx.insert(titleTerms).values(chunk).onConflictDoNothing()
 		}
 	})
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Move aside any live title still holding a slug that another title is about
+ * to claim.
+ *
+ * IGDB moves slugs between games. On 2026-12-05 it renamed 145183 from
+ * "Purgatory" to "Naraku" and 291847 from "Naraku" to "Purgatory: Naraku",
+ * handing `naraku` from one to the other. Slugs are unique across live titles,
+ * so writing 145183 with `naraku` fails while 291847's row still has it — and
+ * the index is partial, so it cannot be made deferrable.
+ *
+ * The holder gets `<slug>~<id>`, which no IGDB slug can equal. If it is being
+ * derived in this same write, its own upsert gives it its new slug moments
+ * later; if not, its game's slug changed in the mirror too, so it is already
+ * queued for derive and the placeholder lasts only until then.
+ */
+async function releaseClaimedSlugs(tx: Tx, chunk: DerivedTitle[]): Promise<void> {
+	const claims = chunk.filter((d) => d.status === 'live').map((d) => ({ id: d.id, slug: d.slug }))
+	if (claims.length === 0) return
+
+	const released = await tx.execute<{ id: number; slug: string }>(drizzleSql`
+		update titles t
+		set slug = t.slug || '~' || t.id
+		from jsonb_to_recordset(${JSON.stringify(claims)}::jsonb) as claim(id bigint, slug text)
+		where t.status = 'live' and t.slug = claim.slug and t.id <> claim.id
+		returning t.id, claim.slug
+	`)
+	if (released.length > 0) {
+		logger.warn({ released: [...released] }, 'Released slugs claimed by another title')
+	}
 }
 
 /** `col = excluded.col` for each column, which is all every upsert here wants. */
