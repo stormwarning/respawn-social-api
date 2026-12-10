@@ -2,6 +2,18 @@
 	"$comment": "Manual corrections to fold decisions, consulted by resolveRoot before anything else. `fold_into` needs a targetGameId; `keep_separate` gives a game its own title despite IGDB folding it; `hide` drops it entirely. Every entry needs a note — a fold decision with no rationale cannot be reviewed later. Entries marked `generated: \"crown\"` come from `deno task overrides:crown` (a port that far outranks the original it was ported from becomes the title, and the original folds under it); that task rewrites exactly those entries and leaves hand-written ones alone, and skips any pair a hand-written entry already covers.",
 	"overrides": [
 		{
+			"gameId": 75379,
+			"action": "keep_separate",
+			"targetGameId": null,
+			"note": "World of Warcraft Classic is filed as a PORT of World of Warcraft (123), but it is a separate game people play and log on its own, with its own expansions (Burning Crusade Classic, Wrath Classic, ...) that should fold under it rather than under retail WoW"
+		},
+		{
+			"gameId": 417650,
+			"action": "keep_separate",
+			"targetGameId": null,
+			"note": "World of Warcraft: Forever is filed as a PORT of World of Warcraft (123), but it is a separate live game, not the same game on another platform"
+		},
+		{
 			"gameId": 20444,
 			"action": "keep_separate",
 			"targetGameId": null,

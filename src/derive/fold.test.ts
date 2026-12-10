@@ -156,6 +156,23 @@ Deno.test('override keep_separate stops a game folding', () => {
 	assertEquals(resolveRoot(2, ctx), 2)
 })
 
+Deno.test('a port kept separate takes its own expansions with it', () => {
+	// World of Warcraft Classic: IGDB files it as a port of WoW, and Burning
+	// Crusade Classic as an expansion of Classic. Keeping Classic separate
+	// must stop the climb there, not at retail WoW.
+	const ctx = context(
+		[
+			node(123),
+			node(75379, { gameType: GameType.PORT, parentGame: 123 }),
+			node(143683, { gameType: GameType.EXPANSION, parentGame: 75379 }),
+		],
+		{ 75379: { action: 'keep_separate', targetGameId: null } },
+	)
+	assertEquals(resolveRoot(75379, ctx), 75379)
+	assertEquals(resolveRoot(143683, ctx), 75379)
+	assertEquals(resolveRoot(123, ctx), 123)
+})
+
 Deno.test('override hide removes a game entirely', () => {
 	const ctx = context([node(1)], { 1: { action: 'hide', targetGameId: null } })
 	assertEquals(resolveRoot(1, ctx), null)
