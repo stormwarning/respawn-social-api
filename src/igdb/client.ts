@@ -63,11 +63,38 @@ export async function igdbGet<T = unknown>(endpoint: string): Promise<T> {
 	return result as T
 }
 
-async function executeWithRetry<T>(
-	endpoint: string,
-	init: { method: string; body?: string },
-	attempt = 1,
-): Promise<T> {
+/**
+ * POST a form to IGDB, such as a webhook registration, through the same queue.
+ *
+ * Returns the response rather than throwing on a non-2xx status: the caller
+ * decides what a status means (a 409 on registration is "already exists").
+ * Only 401 and 429 are retried here.
+ */
+export async function igdbPostForm(endpoint: string, form: URLSearchParams): Promise<Response> {
+	const result = await queue.add(() =>
+		send(endpoint, {
+			method: 'POST',
+			body: form.toString(),
+			contentType: 'application/x-www-form-urlencoded',
+		}),
+	)
+	return result as Response
+}
+
+interface SendInit {
+	method: string
+	body?: string
+	contentType?: string
+}
+
+async function executeWithRetry<T>(endpoint: string, init: SendInit): Promise<T> {
+	const res = await send(endpoint, init)
+	if (res.ok) return (await res.json()) as T
+	throw new Error(`IGDB ${endpoint} failed: ${res.status} ${await res.text()}`)
+}
+
+/** One request, retrying an expired token (401) and a rate limit (429). */
+async function send(endpoint: string, init: SendInit, attempt = 1): Promise<Response> {
 	const token = await getAccessToken()
 
 	const res = await fetch(`${IGDB_BASE_URL}/${endpoint}`, {
@@ -76,29 +103,28 @@ async function executeWithRetry<T>(
 			'Client-ID': config.TWITCH_CLIENT_ID,
 			Authorization: `Bearer ${token}`,
 			Accept: 'application/json',
+			...(init.contentType ? { 'Content-Type': init.contentType } : {}),
 		},
 		body: init.body,
 	})
 
-	if (res.ok) {
-		return (await res.json()) as T
-	}
-
 	// 401: our token is bad/expired — drop it and retry once with a fresh one.
 	if (res.status === 401 && attempt <= MAX_RETRIES) {
+		await res.body?.cancel()
 		logger.warn('IGDB returned 401; refreshing token and retrying')
 		invalidateToken()
-		return executeWithRetry<T>(endpoint, init, attempt + 1)
+		return send(endpoint, init, attempt + 1)
 	}
 
 	// 429: we somehow exceeded the rate limit — exponential backoff then retry.
 	// This is a safety net; the queue should normally prevent ever seeing this.
 	if (res.status === 429 && attempt <= MAX_RETRIES) {
+		await res.body?.cancel()
 		const backoffMs = 2 ** attempt * 250 // 500ms, 1s, 2s
 		logger.warn(`IGDB 429 rate limited; backing off ${backoffMs}ms`)
 		await sleep(backoffMs)
-		return executeWithRetry<T>(endpoint, init, attempt + 1)
+		return send(endpoint, init, attempt + 1)
 	}
 
-	throw new Error(`IGDB ${endpoint} failed: ${res.status} ${await res.text()}`)
+	return res
 }

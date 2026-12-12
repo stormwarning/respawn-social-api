@@ -1,5 +1,5 @@
 import { config } from '../config.js'
-import { igdbGet } from '../igdb/client.js'
+import { igdbGet, igdbPostForm } from '../igdb/client.js'
 import { logger } from '../logger.js'
 import { ENDPOINT_NAMES, type Endpoint } from './endpoints.js'
 
@@ -116,31 +116,22 @@ async function register(
 	method: WebhookMethod,
 	url: string,
 ): Promise<'created' | 'exists'> {
-	const body = new URLSearchParams({
+	const form = new URLSearchParams({
 		url,
 		method,
 		secret: config.IGDB_WEBHOOK_SECRET ?? '',
 	})
 
-	const res = await fetch(`https://api.igdb.com/v4/${endpoint}/webhooks/`, {
-		method: 'POST',
-		headers: {
-			'Client-ID': config.TWITCH_CLIENT_ID,
-			Authorization: `Bearer ${await accessToken()}`,
-			'Content-Type': 'application/x-www-form-urlencoded',
-		},
-		body,
-	})
+	// Through the shared queue: registering all endpoints back to back otherwise
+	// outruns IGDB's 4 req/s and some registrations come back 429.
+	const res = await igdbPostForm(`${endpoint}/webhooks/`, form)
 
 	// 409 is IGDB saying this exact registration already exists.
-	if (res.status === 409) return 'exists'
+	if (res.status === 409) {
+		await res.body?.cancel()
+		return 'exists'
+	}
 	if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+	await res.body?.cancel()
 	return 'created'
-}
-
-// Imported lazily to keep this module's import graph free of the DB, which the
-// token store touches.
-async function accessToken(): Promise<string> {
-	const { getAccessToken } = await import('../igdb/token.js')
-	return getAccessToken()
 }
